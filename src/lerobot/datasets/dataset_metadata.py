@@ -38,6 +38,7 @@ from .compute_stats import aggregate_stats
 from .depth_utils import MM_PER_METRE
 from .feature_utils import canonicalize_depth_marker, create_empty_dataset_info
 from .io_utils import (
+    TasksTable,
     get_file_size_in_mb,
     load_episodes,
     load_info,
@@ -535,10 +536,17 @@ class LeRobotDatasetMetadata:
         Given a task in natural language, returns its task_index if the task already exists in the dataset,
         otherwise return None.
         """
-        if task in self.tasks.index:
-            return int(self.tasks.loc[task].task_index)
-        else:
+        if self.tasks is None or task not in self.tasks.index:
             return None
+        return int(self.tasks.loc[task].task_index)
+
+    def add_task(self, task: str) -> None:
+        """Register ``task`` if it is not already present.
+
+        Compatibility alias used by older writers, including RLinf's embedded
+        episode writer. New code should call :meth:`save_episode_tasks`.
+        """
+        self.save_episode_tasks([task])
 
     def save_episode_tasks(self, tasks: list[str]):
         """Register tasks for the current episode and persist to disk.
@@ -558,12 +566,14 @@ class LeRobotDatasetMetadata:
         if self.tasks is None:
             new_tasks = tasks
             task_indices = range(len(tasks))
-            self.tasks = pd.DataFrame({"task_index": task_indices}, index=pd.Index(tasks, name="task"))
+            self.tasks = TasksTable({"task_index": task_indices}, index=pd.Index(tasks, name="task"))
         else:
             new_tasks = [task for task in tasks if task not in self.tasks.index]
             new_task_indices = range(len(self.tasks), len(self.tasks) + len(new_tasks))
             for task_idx, task in zip(new_task_indices, new_tasks, strict=False):
                 self.tasks.loc[task] = task_idx
+            if not isinstance(self.tasks, TasksTable):
+                self.tasks = TasksTable(self.tasks)
 
         if len(new_tasks) > 0:
             # Update on disk
@@ -646,7 +656,7 @@ class LeRobotDatasetMetadata:
         episode_length: int,
         episode_tasks: list[str],
         episode_stats: dict[str, dict],
-        episode_metadata: dict,
+        episode_metadata: dict | None = None,
     ) -> None:
         """Persist episode metadata, update dataset info, and aggregate stats.
 
@@ -660,8 +670,11 @@ class LeRobotDatasetMetadata:
             episode_tasks: List of task descriptions for this episode.
             episode_stats: Per-feature statistics for this episode.
             episode_metadata: Additional metadata (chunk/file indices, frame
-                ranges, video timestamps, etc.).
+                ranges, video timestamps, etc.). Older callers may omit this
+                argument; missing metadata is treated as an empty dict.
         """
+        if episode_metadata is None:
+            episode_metadata = {}
         episode_dict = {
             "episode_index": episode_index,
             "tasks": episode_tasks,
@@ -674,6 +687,8 @@ class LeRobotDatasetMetadata:
         # Update info
         self.info.total_episodes += 1
         self.info.total_frames += episode_length
+        if self.tasks is None:
+            raise RuntimeError("Cannot save episode metadata before any task is registered.")
         self.info.total_tasks = len(self.tasks)
         self.info.splits = {"train": f"0:{self.info.total_episodes}"}
 

@@ -565,3 +565,22 @@ def create_lerobot_dataset_card(
         template_str=card_template,
         **kwargs,
     )
+
+
+def __getattr__(name: str):
+    """Re-export helpers that moved to neighbouring dataset modules.
+
+    RLinf and other callers still import ``hf_transform_to_torch`` from
+    ``lerobot.datasets.utils``. The implementation now lives in
+    :mod:`lerobot.datasets.io_utils`; looking it up lazily avoids a circular
+    import with that module.
+    """
+    if name == "hf_transform_to_torch":
+        from lerobot.datasets.io_utils import hf_transform_to_torch
+
+        return hf_transform_to_torch
+    if name == "get_hf_features_from_features":
+        from lerobot.datasets.feature_utils import get_hf_features_from_features
+
+        return get_hf_features_from_features
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

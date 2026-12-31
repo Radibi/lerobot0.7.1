@@ -32,6 +32,7 @@ from .compute_stats import aggregate_stats
 from .dataset_metadata import LeRobotDatasetMetadata
 from .feature_utils import canonicalize_depth_marker, features_equal_for_merge, get_hf_features_from_features
 from .io_utils import (
+    TasksTable,
     get_file_size_in_mb,
     get_parquet_file_size_in_mb,
     to_parquet_one_row_group_per_episode,
@@ -416,7 +417,7 @@ def aggregate_datasets(
 
     logger.info("Find all tasks")
     unique_tasks = pd.concat([m.tasks for m in all_metadata]).index.unique()
-    dst_meta.tasks = pd.DataFrame(
+    dst_meta.tasks = TasksTable(
         {"task_index": range(len(unique_tasks))}, index=pd.Index(unique_tasks, name="task")
     )
 
