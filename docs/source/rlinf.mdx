@@ -1,0 +1,83 @@
+# Using LeRobot 0.7.1 with RLinf
+
+[RLinf](https://github.com/RLinf/RLinf) records and trains on LeRobot datasets for embodied RL, DAgger, and OpenPI / diffusion SFT. This page describes how to point a current RLinf checkout at this LeRobot 0.7.1 tree.
+
+## What this release provides
+
+LeRobot 0.7.1 writes the v3.0 dataset layout and exposes dataset APIs under `lerobot.datasets`. RLinf already understands v3 episode bounds (`dataset_from_index` / `dataset_to_index`) and v3 task tables. This tree also restores the surfaces RLinf still calls:
+
+- Legacy imports: `lerobot.common.datasets.lerobot_dataset`, `lerobot.common.datasets.compute_stats`, `lerobot.common.datasets.utils`
+- `hf_transform_to_torch` from `lerobot.datasets.utils` (the implementation lives in `lerobot.datasets.io_utils`)
+- Writer attributes used while an episode is open: `episode_buffer`, `image_writer`, `hf_features`
+- `hf_dataset` assignment, including `dataset.hf_dataset = None` after `finalize()` and replacement after image-feature casts
+- Metadata helpers `add_task`, a `None`-safe `get_task_index`, optional `episode_metadata` on `LeRobotDatasetMetadata.save_episode`, and `meta.tasks[task_index]` lookup
+- SO-101 control through `lerobot.robots.so_follower.SO101Follower`
+
+RLinf's streaming writer (`LeRobotDatasetWriter`) records through `LeRobotDataset.create` / `add_frame` / `save_episode` / `finalize`. That path produces a standard v3 dataset that OpenPI, DAgger, DreamZero, and diffusion loaders can read.
+
+## Runtime requirements
+
+LeRobot 0.7.1 needs **Python 3.12+**, NumPy 2, `huggingface-hub>=1.31`, and the dataset extra (`datasets`, `av`, ffmpeg). RLinf's default install still pins Python 3.11 and an older LeRobot commit. Use a 3.12 environment and install this package instead of the pin in `requirements/install.sh`:
+
+```bash
+# From a LeRobot 0.7.1 checkout
+uv sync --locked --extra dataset --extra feetech
+
+# Then, inside the RLinf environment
+uv pip install -e /path/to/lerobot0.7.1 --extra dataset
+```
+
+Keep RLinf model extras in their own environments when they still require `transformers<=4.57.6`, `huggingface-hub<1.0`, or NumPy 1.x. Those pins conflict with LeRobot 0.7.1. Dataset recording and LeRobot-backed loaders should run against this package; OpenPI / GR00T training environments can stay on the versions those stacks require and read the v3 datasets written here.
+
+SO-101 and LeKiwi installs currently request `lerobot[feetech]>=0.4.1,<0.7`. Relax that upper bound to `<=0.7.1` (or install this checkout) before driving the arm through RLinf.
+
+## Recording
+
+A minimal recording loop that matches RLinf's writer:
+
+```python
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+dataset = LeRobotDataset.create(
+    repo_id="local/rlinf_demo",
+    robot_type="franka_panda",
+    fps=5,
+    features={
+        "state": {"dtype": "float32", "shape": (8,), "names": ["state"]},
+        "actions": {"dtype": "float32", "shape": (7,), "names": ["actions"]},
+        "image": {"dtype": "image", "shape": (256, 256, 3), "names": ["height", "width", "channel"]},
+    },
+    root="/tmp/rlinf_demo",
+    use_videos=False,
+    image_writer_threads=4,
+)
+
+dataset.add_frame({
+    "task": "pick the cube",
+    "state": state,
+    "actions": action,
+    "image": image,  # uint8 HWC
+})
+dataset.save_episode()
+dataset.finalize()
+```
+
+Pass an explicit `root` when the dataset should not land under `$HF_LEROBOT_HOME`. Call `finalize()` before any reader opens the dataset.
+
+## Known limits
+
+- **BEHAVIOR SFT** still reads the v2.1 `jsonl` metadata layout and raises a clear error on LeRobot >= 0.4. Convert those datasets to v3, or keep the BEHAVIOR environment on its pinned LeRobot revision.
+- **`write_embedded_episode`** writes one parquet file per episode in the v2.1 layout. Prefer `LeRobotDatasetWriter` / `LeRobotDataset.create` for new recordings on 0.7.1.
+- RLinf install scripts, not this package, own the remaining Python and model-dependency pins.
+
+## Reading recorded data
+
+```python
+from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+
+meta = LeRobotDatasetMetadata("local/rlinf_demo", root="/tmp/rlinf_demo")
+dataset = LeRobotDataset("local/rlinf_demo", root="/tmp/rlinf_demo")
+print(meta.tasks[0], dataset[0]["task"], dataset.meta.episodes["dataset_from_index"])
+```
+
+v3 task tables are DataFrames indexed by the task string. Integer indexing by `task_index` is supported for RLinf readers that still use dict-style lookup.

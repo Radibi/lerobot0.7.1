@@ -25,6 +25,9 @@ Available modules (import directly)::
     from lerobot.common.control_utils import predict_action, ...
     from lerobot.common.train_utils import save_checkpoint, ...
     from lerobot.common.trackio_utils import TrackioLogger, ...
+
+``lerobot.common.datasets`` remains available as a compatibility shim for
+callers that still import the pre-0.2 dataset layout.
 """
 
 __all__: list[str] = []

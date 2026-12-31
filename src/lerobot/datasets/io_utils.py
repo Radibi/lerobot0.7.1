@@ -182,10 +182,32 @@ def write_tasks(tasks: pandas.DataFrame, local_dir: Path) -> None:
     tasks.to_parquet(path)
 
 
-def load_tasks(local_dir: Path) -> pandas.DataFrame:
+class TasksTable(pandas.DataFrame):
+    """Tasks metadata table with integer ``task_index`` lookup.
+
+    LeRobot v3 stores tasks as a DataFrame indexed by the task string. Some
+    downstream readers, including RLinf, still treat ``meta.tasks[task_index]``
+    as a dict lookup. Integer keys resolve through the ``task_index`` column;
+    every other key keeps the usual DataFrame behaviour.
+    """
+
+    @property
+    def _constructor(self) -> type["TasksTable"]:
+        return TasksTable
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, (int, np.integer)):
+            matches = self.index[self["task_index"].to_numpy() == int(key)]
+            if len(matches) == 0:
+                raise KeyError(key)
+            return str(matches[0])
+        return super().__getitem__(key)
+
+
+def load_tasks(local_dir: Path) -> TasksTable:
     tasks = pd.read_parquet(local_dir / DEFAULT_TASKS_PATH)
     tasks.index.name = "task"
-    return tasks
+    return TasksTable(tasks)
 
 
 def write_episodes(episodes: Dataset, local_dir: Path) -> None:

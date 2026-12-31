@@ -32,6 +32,8 @@ from lerobot.utils.import_utils import get_safe_default_video_backend
 from .dataset_metadata import CODEBASE_VERSION, LeRobotDatasetMetadata
 from .dataset_reader import BaseDatasetReader, DatasetReader
 from .dataset_writer import DatasetWriter
+from .feature_utils import get_hf_features_from_features
+from .image_writer import AsyncImageWriter
 from .storage import (
     DEFAULT_STORAGE_FORMAT,
     dataset_location,
@@ -474,8 +476,48 @@ class LeRobotDataset(torch.utils.data.Dataset):
         return self.meta.features
 
     @property
+    def hf_features(self) -> datasets.Features:
+        """Hugging Face ``Features`` schema derived from :attr:`features`.
+
+        Older writers, including RLinf, read this attribute while an episode is
+        still buffered. The schema is computed from metadata so it is available
+        in write mode before a reader exists.
+        """
+        return get_hf_features_from_features(self.features)
+
+    @property
+    def episode_buffer(self) -> dict | None:
+        """In-progress episode buffer owned by the writer, or ``None`` in read mode."""
+        if self.writer is None:
+            return None
+        return self.writer.episode_buffer
+
+    @episode_buffer.setter
+    def episode_buffer(self, value: dict | None) -> None:
+        if self.writer is None:
+            return
+        # Writers keep a dict buffer; ``None`` is the post-finalize cleanup used by RLinf.
+        self.writer.episode_buffer = {} if value is None else value
+
+    @property
+    def image_writer(self) -> AsyncImageWriter | None:
+        """Async image writer used during recording, or ``None`` when inactive."""
+        if self.writer is None:
+            return None
+        return self.writer.image_writer
+
+    @image_writer.setter
+    def image_writer(self, value: AsyncImageWriter | None) -> None:
+        if self.writer is not None:
+            self.writer.image_writer = value
+
+    @property
     def hf_dataset(self) -> datasets.Dataset:
         """The underlying Hugging Face Dataset object"""
+        if self.writer is not None and not self._is_finalized:
+            raise AttributeError(
+                "hf_dataset is not available while a dataset is being recorded. Call finalize() first."
+            )
         reader = self._ensure_reader()
         if not isinstance(reader, DatasetReader):
             raise AttributeError(
@@ -485,6 +527,27 @@ class LeRobotDataset(torch.utils.data.Dataset):
         if reader.hf_dataset is None:
             reader.load_and_activate()
         return reader.hf_dataset
+
+    @hf_dataset.setter
+    def hf_dataset(self, value: datasets.Dataset | None) -> None:
+        """Replace or release the loaded Hugging Face dataset.
+
+        RLinf assigns ``None`` after recording to drop the in-memory table, and
+        assigns a cast dataset after rewriting image features for training.
+        """
+        if self.writer is not None and not self._is_finalized:
+            if value is None:
+                return
+            raise RuntimeError(
+                "Cannot replace hf_dataset while a dataset is being recorded. Call finalize() first."
+            )
+        reader = self._ensure_reader()
+        if not isinstance(reader, DatasetReader):
+            raise AttributeError(
+                f"hf_dataset is not available for storage_format={self.meta.storage_format!r}: "
+                "data is read through its own dataset reader."
+            )
+        reader.hf_dataset = value
 
     @property
     def absolute_to_relative_idx(self) -> Mapping[int, int] | None:

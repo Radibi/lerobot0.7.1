@@ -61,6 +61,7 @@ from .dataset_metadata import LeRobotDatasetMetadata
 from .dataset_reader import DatasetReader
 from .image_writer import write_image
 from .io_utils import (
+    TasksTable,
     get_parquet_file_size_in_mb,
     load_episodes,
     write_info,
@@ -1235,7 +1236,7 @@ def _copy_episodes_metadata_and_stats(
     """Copy episodes metadata and recalculate stats."""
     if src_dataset.meta.tasks is not None:
         write_tasks(src_dataset.meta.tasks, dst_meta.root)
-        dst_meta.tasks = src_dataset.meta.tasks.copy()
+        dst_meta.tasks = TasksTable(src_dataset.meta.tasks.copy())
 
     episodes_dir = src_dataset.root / "meta/episodes"
     dst_episodes_dir = dst_meta.root / "meta/episodes"
@@ -1715,7 +1716,7 @@ def modify_tasks(
     write_info(dataset.meta.info, root)
 
     # Reload metadata to reflect changes
-    dataset.meta.tasks = new_task_df
+    dataset.meta.tasks = TasksTable(new_task_df)
     dataset.meta.episodes = load_episodes(root)
     # A dataset opened from disk already holds its frames in memory: reload them for the new task_index.
     if isinstance(dataset.reader, DatasetReader) and dataset.reader.hf_dataset is not None:

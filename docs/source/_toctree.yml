@@ -53,6 +53,8 @@
     title: Video encoding parameters
   - local: streaming_video_encoding
     title: Streaming Video Encoding
+  - local: rlinf
+    title: Using LeRobot with RLinf
   title: "Datasets"
 - sections:
   - local: act
